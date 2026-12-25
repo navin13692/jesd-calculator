@@ -37,19 +37,21 @@ class ShareSnapshotTest {
         assertNull(ShareSnapshot.fromCurrent(JesdInputs(m = "0"), JesdMode.JESD204B_8B10B))
     }
 
-    @Test fun currentSnapshot_carriesWarnings_andTrimsInputs() {
-        val s = ShareSnapshot.fromCurrent(JesdInputs(" 2 ", "8", "5", "3", "3", "650"), JesdMode.JESD204C_8B10B)!!
+    @Test fun currentSnapshot_invalidNPrime_isNull_andInputsAreTrimmed() {
+        // Non-integer N' and N' < N are hard errors, so nothing can be shared.
+        assertNull(ShareSnapshot.fromCurrent(JesdInputs(" 2 ", "8", "5", "3", "3", "650"), JesdMode.JESD204C_8B10B))
+        assertNull(ShareSnapshot.fromCurrent(JesdInputs("2", "8", "2", "1", "12", "650"), JesdMode.JESD204B_8B10B))
+        val s = ShareSnapshot.fromCurrent(JesdInputs(" 2 ", "8", "6", "1", "12", "650"), JesdMode.JESD204C_8B10B)!!
         assertEquals("2", s.inputs.l)
-        assertTrue(s.warnings.any { it.contains("not an integer") })
-        val s2 = ShareSnapshot.fromCurrent(JesdInputs("2", "8", "2", "1", "12", "650"), JesdMode.JESD204B_8B10B)!!
-        assertTrue(s2.warnings.any { it.contains("less than N") })
+        assertTrue(s.warnings.isEmpty())
         assertEquals("39.00000 Gbps", JesdCalculator.formatGbps(
             ShareSnapshot.fromCurrent(defaults, JesdMode.JESD204B_8B10B)!!.laneRateGbps))
     }
 
-    @Test fun savedSnapshot_usesStoredNameAndResults_andRecomputesWarnings() {
-        val r = JesdCalculator.calculate(JesdInputs("2", "8", "2", "1", "12", "650"), JesdMode.JESD204B_8B10B) as JesdResult.Ok
-        val c = SavedJesdConfig.from(JesdMode.JESD204B_8B10B, JesdInputs("2", "8", "2", "1", "12", "650"), r,
+    @Test fun savedSnapshot_usesStoredNameAndResults() {
+        val inputs = JesdInputs("2", "8", "8", "1", "12", "650") // N' = 16, valid
+        val r = JesdCalculator.calculate(inputs, JesdMode.JESD204B_8B10B) as JesdResult.Ok
+        val c = SavedJesdConfig.from(JesdMode.JESD204B_8B10B, inputs, r,
             name = "My \"quoted\" config", now = 1234L, id = "saved-1")
         val s = ShareSnapshot.fromSaved(c, fixedMs)
         assertTrue(s.isSavedConfig)
@@ -57,7 +59,8 @@ class ShareSnapshotTest {
         assertEquals(s.title, s.subject)
         assertEquals(c, s.config)
         assertEquals(c.laneRateGbps, s.laneRateGbps, 0.0)
-        assertTrue(s.warnings.any { it.contains("less than N") })
+        assertEquals("16", JesdCalculator.formatNPrime(s.nPrime))
+        assertTrue(s.warnings.isEmpty())
     }
 
     @Test fun fileNames_includeTimestampAndExtension() {

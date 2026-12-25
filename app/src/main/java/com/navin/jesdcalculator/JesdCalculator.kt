@@ -1,5 +1,6 @@
 package com.navin.jesdcalculator
 
+import java.math.BigInteger
 import java.util.Locale
 import kotlin.math.abs
 
@@ -31,8 +32,28 @@ data class JesdInputs(
     companion object { val DEFAULT = JesdInputs() }
 }
 
+/** Why a configuration cannot produce results. */
+enum class JesdErrorKind {
+    /** One or more inputs are missing, non-numeric, non-positive or not whole numbers. */
+    INVALID_INPUT,
+    /** (8 × L × F) is not divisible by (M × S), so N' would not be a whole number of bits. */
+    N_PRIME_NOT_INTEGER,
+    /** N' is a whole number but smaller than N, so a sample cannot fit in the frame. */
+    N_PRIME_LESS_THAN_N,
+    /** Inputs are so large that the rates overflow. */
+    TOO_LARGE,
+}
+
 sealed class JesdResult {
-    data class Error(val messages: List<String>) : JesdResult()
+    /**
+     * Hard error: no N', lane rate, payload or aggregate lane rate is produced.
+     * [title] is a short bold headline; [messages] are the diagnostic details.
+     */
+    data class Error(
+        val messages: List<String>,
+        val kind: JesdErrorKind = JesdErrorKind.INVALID_INPUT,
+        val title: String = "Invalid Configuration",
+    ) : JesdResult()
     data class Ok(
         val mode: JesdMode,
         val nPrime: Double,
@@ -66,23 +87,62 @@ object JesdCalculator {
             if (fld.integer && v != Math.floor(v)) { errors += "${fld.name} must be a whole number."; continue }
             values[fld.name] = v
         }
-        if (errors.isNotEmpty()) return JesdResult.Error(errors)
+        if (errors.isNotEmpty()) return JesdResult.Error(errors, JesdErrorKind.INVALID_INPUT, "Invalid Configuration")
 
         val l = values["L"]!!; val m = values["M"]!!; val f = values["F"]!!
         val s = values["S"]!!; val n = values["N"]!!; val fs = values["Fs"]!!
 
-        val nPrime = (8.0 * l * f) / (m * s)
+        // Exact integer arithmetic on L, M, F, S, N (all validated whole numbers), so the
+        // divisibility test for N' is never fooled by floating-point rounding.
+        val lI = exactWhole(inputs.l); val mI = exactWhole(inputs.m); val fI = exactWhole(inputs.f)
+        val sI = exactWhole(inputs.s); val nI = exactWhole(inputs.n)
+        val totalBits = BigInteger.valueOf(8).multiply(lI).multiply(fI)
+        val samples = mI.multiply(sI)
+        val qr = totalBits.divideAndRemainder(samples)
+        if (qr[1].signum() != 0) {
+            val approx = totalBits.toDouble() / samples.toDouble()
+            val msgs = mutableListOf(
+                "N' = (8 × L × F) / (M × S) is not a whole number.",
+                "8 × L × F = ${fmtInt(totalBits)} is not divisible by M × S = ${fmtInt(samples)} " +
+                    "(remainder ${fmtInt(qr[1])}), so N' = ${formatNPrime(approx)} cannot be an integer.",
+            )
+            if (approx < n) msgs += "N' would also be less than N = ${fmtInt(nI)}."
+            msgs += "Adjust L, F, M or S so that 8 × L × F is a multiple of M × S."
+            return JesdResult.Error(msgs, JesdErrorKind.N_PRIME_NOT_INTEGER,
+                "Invalid Configuration — N' is not an integer")
+        }
+        val nPrimeI = qr[0]
+        if (nPrimeI < nI) {
+            return JesdResult.Error(
+                listOf(
+                    "N' = (8 × L × F) / (M × S) = ${fmtInt(totalBits)} / ${fmtInt(samples)} = ${fmtInt(nPrimeI)}, " +
+                        "which is less than N = ${fmtInt(nI)}.",
+                    "Each sample needs at least N bits in the frame, so this configuration cannot be transmitted.",
+                    "Increase F or L, or reduce M, S or N.",
+                ),
+                JesdErrorKind.N_PRIME_LESS_THAN_N,
+                "Invalid Configuration — N' is less than N",
+            )
+        }
+        val nPrime = nPrimeI.toDouble()
+
         val payload = (8.0 * f * fs) / (s * 1000.0)
         val lane = payload * mode.encodingFactor
         val aggregate = l * lane
 
-        val warnings = mutableListOf<String>()
-        if (!isInteger(nPrime)) warnings += "Note: N' is not an integer"
-        if (nPrime < n - 1e-9) warnings += "Note: N' is less than N"
-        if (!lane.isFinite() || !aggregate.isFinite()) return JesdResult.Error(listOf("Inputs are too large."))
+        // No non-fatal warnings are currently defined; N' not a multiple of 4 or N' > 32 are not flagged.
+        val warnings = emptyList<String>()
+        if (!lane.isFinite() || !aggregate.isFinite())
+            return JesdResult.Error(listOf("Inputs are too large."), JesdErrorKind.TOO_LARGE, "Invalid Configuration")
 
         return JesdResult.Ok(mode, nPrime, payload, lane, aggregate, warnings)
     }
+
+    /** Whole-number input (already validated) as an exact integer. */
+    private fun exactWhole(raw: String): BigInteger =
+        java.math.BigDecimal(raw.trim().replace(',', '.')).toBigInteger()
+
+    private fun fmtInt(v: BigInteger): String = v.toString()
 
     fun isInteger(v: Double): Boolean = abs(v - Math.rint(v)) < 1e-9
 

@@ -185,17 +185,26 @@ private fun SavedConfigCard(
             "L=${c.inputs.l}, M=${c.inputs.m}, F=${c.inputs.f}, S=${c.inputs.s}, N=${c.inputs.n}, Fs=${c.inputs.fs} MSPS",
             color = STextMain, fontSize = 13.sp
         )
-        Text(
-            "Lane: " + JesdCalculator.formatGbps(c.laneRateGbps) + " · Agg: " +
-                JesdCalculator.formatGbps(c.aggregateLaneRateGbps) + " · N': " + JesdCalculator.formatNPrime(c.nPrime),
-            color = STextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium
-        )
+        // Configs saved/imported before invalid N' became a hard error may hold results that are no
+        // longer valid; never show those stored N' / lane rates. Loading still works and shows the error card.
+        val invalid = JesdCalculator.calculate(c.inputs, c.mode) as? JesdResult.Error
+        if (invalid == null) {
+            Text(
+                "Lane: " + JesdCalculator.formatGbps(c.laneRateGbps) + " · Agg: " +
+                    JesdCalculator.formatGbps(c.aggregateLaneRateGbps) + " · N': " + JesdCalculator.formatNPrime(c.nPrime),
+                color = STextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium
+            )
+        } else {
+            Text("⚠ " + invalid.title + " — no valid results", color = SError, fontSize = 13.sp,
+                fontWeight = FontWeight.Bold)
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { onShare(c) }) {
-                Icon(Icons.Filled.Share, contentDescription = "Share " + c.name, tint = SGreen,
+            TextButton(onClick = { onShare(c) }, enabled = invalid == null) {
+                val shareColor = if (invalid == null) SGreen else STextMuted
+                Icon(Icons.Filled.Share, contentDescription = "Share " + c.name, tint = shareColor,
                     modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Share", color = SGreen, fontWeight = FontWeight.SemiBold)
+                Text("Share", color = shareColor, fontWeight = FontWeight.SemiBold)
             }
             TextButton(onClick = { onLoad(c) }) { Text("Load", color = SGreen, fontWeight = FontWeight.SemiBold) }
         }

@@ -77,7 +77,7 @@ class JesdConfigStoreTest {
     @Test fun exportImport_roundTrip_withSpecialCharactersInNames() {
         val weird = "Quote \" backslash \\ newline \n tab \t · 66/64 日本語 😀 {[]}:, "
         val a = entry(defaults, name = weird, at = 10, id = "x1")
-        val b = entry(JesdInputs("2", "8", "5", "3", "3", "650.5"), JesdMode.JESD204C_8B10B, name = "B", at = 20, id = "x2")
+        val b = entry(JesdInputs("2", "8", "6", "3", "3", "650.5"), JesdMode.JESD204C_8B10B, name = "B", at = 20, id = "x2")
         val json = store().exportToJson(listOf(a, b))
 
         val target = JesdConfigStore(File(tmp.newFolder(), "other.json"))
@@ -158,5 +158,29 @@ class JesdConfigStoreTest {
         assertEquals("· \"q\" \\ \n", v["a"])
         assertEquals(listOf(1.0, -2.5, 1000.0, true, false, null), v["b"])
         assertFalse((v["c"] as Map<*, *>).isNotEmpty())
+    }
+
+    @Test fun importedLegacyConfig_withInvalidNPrime_loadsButCalculatesAsHardError() {
+        // A config exported by v1.0.0, when non-integer N' / N' < N were only warnings and results were stored.
+        val json = """
+            {"format":"jesd-calculator-configs","version":1,"configs":[
+              {"id":"legacy-1","name":"Old non-integer","savedAtEpochMs":5,"mode":"JESD204C_64B66B",
+               "inputs":{"l":"2","m":"8","f":"5","s":"3","n":"3","fs":"650"},
+               "results":{"nPrime":3.3333,"payloadPerLaneGbps":8.6667,"laneRateGbps":8.9375,"aggregateLaneRateGbps":17.875}},
+              {"id":"legacy-2","name":"Old N' < N","savedAtEpochMs":6,"mode":"JESD204B_8B10B",
+               "inputs":{"l":"2","m":"8","f":"2","s":"1","n":"12","fs":"650"},
+               "results":{"nPrime":4.0,"payloadPerLaneGbps":10.4,"laneRateGbps":13.0,"aggregateLaneRateGbps":26.0}}
+            ]}
+        """.trimIndent()
+        val st = store()
+        val r = st.importFromJson(json) as JesdConfigStore.ImportResult.Ok
+        assertEquals(2, r.imported)
+        for (c in st.loadAll()) {
+            // Loading recomputes from the inputs, which now yields a hard error (no results).
+            val calc = JesdCalculator.calculate(c.inputs, c.mode)
+            assertTrue("expected Error for " + c.name + " but was " + calc, calc is JesdResult.Error)
+        }
+        assertEquals(JesdErrorKind.N_PRIME_NOT_INTEGER,
+            (JesdCalculator.calculate(JesdInputs("2", "8", "5", "3", "3", "650"), JesdMode.JESD204C_64B66B) as JesdResult.Error).kind)
     }
 }

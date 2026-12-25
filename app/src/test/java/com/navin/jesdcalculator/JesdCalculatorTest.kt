@@ -33,7 +33,8 @@ class JesdCalculatorTest {
 
     @Test fun sGreaterThanOne_halvesRates() {
         val base = ok(JesdInputs("2", "8", "6", "1", "12", "650"))
-        val r = ok(JesdInputs("2", "8", "6", "2", "12", "650"))
+        // N = 6 so that N' = 6 (with S = 2) is still >= N and the configuration stays valid.
+        val r = ok(JesdInputs("2", "8", "6", "2", "6", "650"))
         assertEquals("6", JesdCalculator.formatNPrime(r.nPrime))
         assertEquals("15.60000 Gbps", g(r.payloadPerLane))
         assertEquals("16.08750 Gbps", g(r.laneRate))
@@ -102,18 +103,79 @@ class JesdCalculatorTest {
         assertEquals(31.224, r.payloadPerLane, 1e-9)
     }
 
-    @Test fun nPrimeLessThanN_warns() {
-        // N' = 8*2*2/(8*1) = 4 < 12
-        val r = ok(JesdInputs("2", "8", "2", "1", "12", "650"))
-        assertEquals("4", JesdCalculator.formatNPrime(r.nPrime))
-        assertTrue(r.warnings.any { it.contains("less than N") })
+    private fun err(i: JesdInputs, m: JesdMode = JesdMode.JESD204C_64B66B): JesdResult.Error {
+        val r = JesdCalculator.calculate(i, m)
+        assertTrue("expected Error but was $r", r is JesdResult.Error)
+        return r as JesdResult.Error
     }
 
-    @Test fun nPrimeNotInteger_warns() {
-        // N' = 8*2*5/(8*3) = 3.3333...
-        val r = ok(JesdInputs("2", "8", "5", "3", "3", "650"))
-        assertEquals("3.3333", JesdCalculator.formatNPrime(r.nPrime))
-        assertTrue(r.warnings.any { it.contains("not an integer") })
+    @Test fun nPrimeLessThanN_isHardError() {
+        // N' = 8*2*2/(8*1) = 4 < 12
+        val e = err(JesdInputs("2", "8", "2", "1", "12", "650"))
+        assertEquals(JesdErrorKind.N_PRIME_LESS_THAN_N, e.kind)
+        assertEquals("Invalid Configuration — N' is less than N", e.title)
+        assertTrue(e.messages.any { it.contains("less than N") })
+        assertTrue(e.messages.any { it.contains("= 4") })
+    }
+
+    @Test fun nPrimeNotInteger_isHardError() {
+        // N' = 8*2*5/(8*3) = 80/24 = 3.3333...
+        val e = err(JesdInputs("2", "8", "5", "3", "3", "650"))
+        assertEquals(JesdErrorKind.N_PRIME_NOT_INTEGER, e.kind)
+        assertEquals("Invalid Configuration — N' is not an integer", e.title)
+        assertTrue(e.messages.any { it.contains("8 × L × F = 80") && it.contains("M × S = 24") })
+        assertTrue("messages: " + e.messages, e.messages.any { it.contains("cannot be an integer") })
+    }
+
+    @Test fun nPrimeNotInteger_inEveryMode_isHardError() {
+        for (m in JesdMode.entries) {
+            val e = err(JesdInputs("1", "3", "1", "1", "2", "100"), m)
+            assertEquals(JesdErrorKind.N_PRIME_NOT_INTEGER, e.kind)
+        }
+    }
+
+    @Test fun nPrimeNotInteger_andLessThanN_reportsBoth() {
+        // N' = 8*1*1/(3*1) = 2.6667 < N = 12
+        val e = err(JesdInputs("1", "3", "1", "1", "12", "100"))
+        assertEquals(JesdErrorKind.N_PRIME_NOT_INTEGER, e.kind)
+        assertTrue(e.messages.any { it.contains("also be less than N") })
+    }
+
+    @Test fun validIntegerNPrime_equalToN_andGreaterThanN_areOk() {
+        val eq = ok(JesdInputs("2", "8", "6", "1", "12", "650"))
+        assertEquals(12.0, eq.nPrime, 0.0)
+        // N' = 16 > N = 12: tail bits, valid
+        val gt = ok(JesdInputs("2", "8", "8", "1", "12", "650"))
+        assertEquals(16.0, gt.nPrime, 0.0)
+        assertTrue(gt.warnings.isEmpty())
+        // N' = 8*1*3/(2*2) = 6, integer
+        val s2 = ok(JesdInputs("1", "2", "3", "2", "6", "100"))
+        assertEquals(6.0, s2.nPrime, 0.0)
+    }
+
+    @Test fun largeWholeInputs_divisibilityIsExact() {
+        // Values beyond 2^53 where Double arithmetic would lose integer precision.
+        val big = "9007199254740993" // 2^53 + 1; 8 × big = 72057594037927944, not divisible by 7
+        val e = err(JesdInputs(big, "7", "1", "1", "1", "100"))
+        assertEquals(JesdErrorKind.N_PRIME_NOT_INTEGER, e.kind)
+    }
+
+    @Test fun invalidInputs_areHardErrors_withTitle() {
+        val e = err(JesdInputs(l = ""))
+        assertEquals(JesdErrorKind.INVALID_INPUT, e.kind)
+        assertEquals("Invalid Configuration", e.title)
+        assertEquals(JesdErrorKind.INVALID_INPUT, err(JesdInputs(n = "0")).kind)
+        assertEquals(JesdErrorKind.INVALID_INPUT, err(JesdInputs(f = "1.5")).kind)
+    }
+
+    @Test fun errorResults_carryNoComputedValues() {
+        // JesdResult.Error has no nPrime / lane rate / payload / aggregate fields at all.
+        val fields = JesdResult.Error::class.java.declaredFields.map { it.name }
+        for (name in listOf("nPrime", "laneRate", "payloadPerLane", "aggregateLaneRate")) {
+            assertFalse("Error must not carry $name", fields.contains(name))
+        }
+        val r: JesdResult = JesdCalculator.calculate(JesdInputs("2", "8", "5", "3", "3", "650"), JesdMode.JESD204C_64B66B)
+        assertFalse(r is JesdResult.Ok)
     }
 
     @Test fun formatNPrime_trimsZeros() {

@@ -55,6 +55,9 @@ private val AmberBg = Color(0xFFFFF4D6)
 private val AmberText = Color(0xFF7A5300)
 private val ErrorBg = Color(0xFFFDECEA)
 private val ErrorText = Color(0xFFB3261E)
+private val ErrorStrong = Color(0xFFC1121F)
+private val ErrorCardBg = Color(0xFFFDE2DF)
+private val ErrorBody = Color(0xFF5C0A10)
 
 class MainActivity : ComponentActivity() {
     /** JSON file URI received from "Open with" / "Share", waiting to be imported. */
@@ -361,7 +364,7 @@ fun JesdScreen(
                     modifier = Modifier.weight(1f))
                 Row(
                     Modifier.clip(RoundedCornerShape(50)).background(if (canSave) GreenSoft else FieldBg)
-                        .clickable(enabled = canSave || stale) { startShareCurrent() }
+                        .clickable(enabled = canSave) { startShareCurrent() }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -372,34 +375,33 @@ fun JesdScreen(
                         fontWeight = FontWeight.SemiBold)
                 }
             }
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = ResultsBg),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(appliedMode.badge, color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    when (result) {
-                        is JesdResult.Error -> {
-                            Banner(result.messages.joinToString("\n"), ErrorBg, ErrorText)
+            if (result is JesdResult.Error) {
+                // Hard error: no results are generated, so show a loud error card instead of the results.
+                InvalidConfigCard(result)
+            } else {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = ResultsBg),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(appliedMode.badge, color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        val ok = result as JesdResult.Ok
+                        ResultRow("N' – Transmitted bits/sample", JesdCalculator.formatNPrime(ok.nPrime))
+                        HorizontalDivider(color = FieldBorder)
+                        Column {
+                            Text("LANE RATE", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 1.2.sp)
+                            Text(
+                                JesdCalculator.formatGbps(ok.laneRate),
+                                color = Green, fontSize = 34.sp, fontWeight = FontWeight.Bold
+                            )
+                            Text(ok.mode.encodingName + " encoding (" + ok.mode.factorText + ")",
+                                color = TextMuted, fontSize = 12.sp)
                         }
-                        is JesdResult.Ok -> {
-                            ResultRow("N' – Transmitted bits/sample", JesdCalculator.formatNPrime(result.nPrime))
-                            HorizontalDivider(color = FieldBorder)
-                            Column {
-                                Text("LANE RATE", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.2.sp)
-                                Text(
-                                    JesdCalculator.formatGbps(result.laneRate),
-                                    color = Green, fontSize = 34.sp, fontWeight = FontWeight.Bold
-                                )
-                                Text(result.mode.encodingName + " encoding (" + result.mode.factorText + ")",
-                                    color = TextMuted, fontSize = 12.sp)
-                            }
-                            ResultRow("Payload per lane", JesdCalculator.formatGbps(result.payloadPerLane))
-                            ResultRow("Aggregate lane rate", JesdCalculator.formatGbps(result.aggregateLaneRate))
-                            result.warnings.forEach { Banner(it, AmberBg, AmberText) }
-                        }
+                        ResultRow("Payload per lane", JesdCalculator.formatGbps(ok.payloadPerLane))
+                        ResultRow("Aggregate lane rate", JesdCalculator.formatGbps(ok.aggregateLaneRate))
+                        ok.warnings.forEach { Banner(it, AmberBg, AmberText) }
                     }
                 }
             }
@@ -427,14 +429,20 @@ fun JesdScreen(
             }
             }
 
+            val mappingEnabled = result is JesdResult.Ok
+            val mappingColor = if (mappingEnabled) Green else Color(0xFF9AA09B)
             OutlinedButton(
                 onClick = { showMapping = true },
+                enabled = mappingEnabled,
                 shape = RoundedCornerShape(50),
-                border = BorderStroke(1.5.dp, Green),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Green),
+                border = BorderStroke(1.5.dp, mappingColor),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = Green,
+                    disabledContentColor = mappingColor,
+                ),
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
-                TableIcon(Green)
+                TableIcon(mappingColor)
                 Spacer(Modifier.width(10.dp))
                 Text("JESD Frame Mapping", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -575,6 +583,45 @@ private fun PillInput(
                 ) { inner() }
             }
         )
+    }
+}
+
+@Composable
+private fun InvalidConfigCard(error: JesdResult.Error) {
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = ErrorCardBg),
+        border = BorderStroke(2.5.dp, ErrorStrong),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(ErrorStrong),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("!", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("NO RESULTS GENERATED", color = ErrorStrong, fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    Text(error.title, color = ErrorStrong, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                        lineHeight = 24.sp)
+                }
+            }
+            HorizontalDivider(color = ErrorStrong.copy(alpha = 0.35f))
+            error.messages.forEach { msg ->
+                Row(Modifier.fillMaxWidth()) {
+                    Text("•", color = ErrorStrong, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(end = 8.dp))
+                    Text(msg, color = ErrorBody, fontSize = 14.sp, lineHeight = 20.sp,
+                        fontWeight = FontWeight.Medium)
+                }
+            }
+            Text("Change the parameters above and press Recompute.", color = ErrorBody, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
