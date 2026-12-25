@@ -61,8 +61,8 @@ class MappingImageLayoutTest {
         // Many segments in one octet (N = 1) still keeps the same compact row height.
         val dense = MappingImageLayout.compute(mapping(1, 8, 1, 1, 1))
         assertEquals(listOf(MappingImageLayout.ROW_H), dense.rowHeights)
-        // Tail-bit split
-        val tail = MappingImageLayout.compute(mapping(2, 2, 2, 1, 12))
+        // Split octet across two converters (N' = 16)
+        val tail = MappingImageLayout.compute(mapping(2, 2, 2, 1, 16))
         assertTrue(tail.rowHeights.all { it == MappingImageLayout.ROW_H })
     }
 
@@ -83,10 +83,19 @@ class MappingImageLayoutTest {
         val single = MappingImageLayout.segmentWidths(listOf(8), inner)
         assertEquals(listOf(inner), single)
 
-        // Tail split: M0 S0 [3:0] + T[3:0]
-        val t = mapping(2, 2, 2, 1, 12).lanes[0].octets[1]
-        assertEquals(listOf(4, 4), t.segments.map { it.bitCount })
-        assertTrue(t.segments[1].isTail)
+        // Split octet: M0 S0 [7:0] fills the octet for N' = 16
+        val t = mapping(2, 2, 2, 1, 16).lanes[0].octets[1]
+        assertEquals(listOf(8), t.segments.map { it.bitCount })
+        assertEquals(listOf("M0 S0 [7:0]"), t.segments.map { it.label })
+    }
+
+    @Test fun fEquals256_mappingImageLayout_isScaledWithinBitmapLimits() {
+        val mp = mapping(1, 1, 256, 1, 2048)
+        assertEquals(256, mp.f)
+        val lay = MappingImageLayout.compute(mp)
+        assertTrue(lay.pixelWidth in 1..MappingImageLayout.MAX_DIMENSION)
+        assertTrue(lay.pixelHeight in 1..MappingImageLayout.MAX_DIMENSION)
+        assertTrue(lay.pixelWidth.toLong() * lay.pixelHeight.toLong() <= MappingImageLayout.MAX_PIXELS)
     }
 
     @Test fun maxSizeTable_isScaledWithinBitmapLimits_andNeverZero() {

@@ -166,7 +166,7 @@ object JesdMappingImageHelper {
         c.drawRoundRect(strip, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = grid; style = Paint.Style.STROKE; strokeWidth = 2f })
         var x = pad + 28f
         val cyS = strip.centerY()
-        val params = listOf("L" to mapping.l, "M" to mapping.m, "F" to mapping.f, "S" to mapping.s, "N" to mapping.n, "N'" to mapping.nPrime)
+        val params = listOf("L" to mapping.l, "M" to mapping.m, "F" to mapping.f, "S" to mapping.s, "N'" to mapping.nPrime)
         val labP = paint(textMuted, 30f)
         val valP = paint(textMain, 34f, bold = true)
         for ((k, v) in params) {
@@ -309,7 +309,7 @@ object JesdMappingImageHelper {
             bmp.recycle()
         }
         val subject = "JESD Frame Mapping · " + mode.badge + " · L" + mapping.l + " M" + mapping.m +
-            " F" + mapping.f + " S" + mapping.s + " N" + mapping.n
+            " F" + mapping.f + " S" + mapping.s + " N'" + mapping.nPrime
         val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/jpeg"

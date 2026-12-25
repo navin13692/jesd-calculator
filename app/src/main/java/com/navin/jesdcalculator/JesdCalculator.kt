@@ -20,13 +20,13 @@ enum class JesdMode(
     val factorText: String get() = "$factorNum / $factorDen"
 }
 
-/** Raw text of the six input fields, exactly as typed. */
+/** Raw text of the six input fields, exactly as typed. [nPrime] is N' (total bits per sample). */
 data class JesdInputs(
     val l: String = "2",
     val m: String = "8",
-    val f: String = "6",
+    val f: String = "8",
     val s: String = "1",
-    val n: String = "12",
+    val nPrime: String = "16",
     val fs: String = "650",
 ) {
     companion object { val DEFAULT = JesdInputs() }
@@ -36,17 +36,17 @@ data class JesdInputs(
 enum class JesdErrorKind {
     /** One or more inputs are missing, non-numeric, non-positive or not whole numbers. */
     INVALID_INPUT,
-    /** (8 × L × F) is not divisible by (M × S), so N' would not be a whole number of bits. */
-    N_PRIME_NOT_INTEGER,
-    /** N' is a whole number but smaller than N, so a sample cannot fit in the frame. */
-    N_PRIME_LESS_THAN_N,
+    /** F (octets per frame) is above the universal JESD204 limit of 256. */
+    F_EXCEEDS_LIMIT,
+    /** 8 × L × F ≠ M × S × N', so the samples do not fill the frame exactly. */
+    FRAMING_MISMATCH,
     /** Inputs are so large that the rates overflow. */
     TOO_LARGE,
 }
 
 sealed class JesdResult {
     /**
-     * Hard error: no N', lane rate, payload or aggregate lane rate is produced.
+     * Hard error: no lane rate, payload or aggregate lane rate is produced.
      * [title] is a short bold headline; [messages] are the diagnostic details.
      */
     data class Error(
@@ -56,6 +56,7 @@ sealed class JesdResult {
     ) : JesdResult()
     data class Ok(
         val mode: JesdMode,
+        /** The validated N' input (bits per sample). */
         val nPrime: Double,
         val payloadPerLane: Double,
         val laneRate: Double,
@@ -65,6 +66,13 @@ sealed class JesdResult {
 }
 
 object JesdCalculator {
+    /** Universal JESD204 limit on F (octets per frame). */
+    const val MAX_F = 256
+
+    /** Choices offered by the N' dropdown in the UI. Imported configs may hold other values. */
+    val N_PRIME_OPTIONS = listOf("8", "12", "16", "24", "32")
+    private val MAX_F_BIG = BigInteger.valueOf(MAX_F.toLong())
+
     private data class Field(val name: String, val raw: String, val integer: Boolean)
 
     fun calculate(inputs: JesdInputs, mode: JesdMode): JesdResult {
@@ -73,7 +81,7 @@ object JesdCalculator {
             Field("M", inputs.m, true),
             Field("F", inputs.f, true),
             Field("S", inputs.s, true),
-            Field("N", inputs.n, true),
+            Field("N'", inputs.nPrime, true),
             Field("Fs", inputs.fs, false),
         )
         val errors = mutableListOf<String>()
@@ -89,50 +97,53 @@ object JesdCalculator {
         }
         if (errors.isNotEmpty()) return JesdResult.Error(errors, JesdErrorKind.INVALID_INPUT, "Invalid Configuration")
 
-        val l = values["L"]!!; val m = values["M"]!!; val f = values["F"]!!
-        val s = values["S"]!!; val n = values["N"]!!; val fs = values["Fs"]!!
+        val l = values["L"]!!; val f = values["F"]!!
+        val s = values["S"]!!; val fs = values["Fs"]!!
 
-        // Exact integer arithmetic on L, M, F, S, N (all validated whole numbers), so the
-        // divisibility test for N' is never fooled by floating-point rounding.
+        // Exact integer arithmetic on L, M, F, S, N' (all validated whole numbers), so the
+        // framing check 8 × L × F == M × S × N' is never fooled by floating-point rounding.
         val lI = exactWhole(inputs.l); val mI = exactWhole(inputs.m); val fI = exactWhole(inputs.f)
-        val sI = exactWhole(inputs.s); val nI = exactWhole(inputs.n)
-        val totalBits = BigInteger.valueOf(8).multiply(lI).multiply(fI)
-        val samples = mI.multiply(sI)
-        val qr = totalBits.divideAndRemainder(samples)
-        if (qr[1].signum() != 0) {
-            val approx = totalBits.toDouble() / samples.toDouble()
-            val msgs = mutableListOf(
-                "N' = (8 × L × F) / (M × S) is not a whole number.",
-                "8 × L × F = ${fmtInt(totalBits)} is not divisible by M × S = ${fmtInt(samples)} " +
-                    "(remainder ${fmtInt(qr[1])}), so N' = ${formatNPrime(approx)} cannot be an integer.",
-            )
-            if (approx < n) msgs += "N' would also be less than N = ${fmtInt(nI)}."
-            msgs += "Adjust L, F, M or S so that 8 × L × F is a multiple of M × S."
-            return JesdResult.Error(msgs, JesdErrorKind.N_PRIME_NOT_INTEGER,
-                "Invalid Configuration — N' is not an integer")
-        }
-        val nPrimeI = qr[0]
-        if (nPrimeI < nI) {
+        val sI = exactWhole(inputs.s); val npI = exactWhole(inputs.nPrime)
+
+        if (fI > MAX_F_BIG) {
             return JesdResult.Error(
                 listOf(
-                    "N' = (8 × L × F) / (M × S) = ${fmtInt(totalBits)} / ${fmtInt(samples)} = ${fmtInt(nPrimeI)}, " +
-                        "which is less than N = ${fmtInt(nI)}.",
-                    "Each sample needs at least N bits in the frame, so this configuration cannot be transmitted.",
-                    "Increase F or L, or reduce M, S or N.",
+                    "F = ${fmtInt(fI)} is above the limit.",
+                    "JESD204 limits F (octets per frame) to 1–256.",
+                    "Reduce F to 256 or less.",
                 ),
-                JesdErrorKind.N_PRIME_LESS_THAN_N,
-                "Invalid Configuration — N' is less than N",
+                JesdErrorKind.F_EXCEEDS_LIMIT,
+                "Invalid Configuration — F exceeds 256",
             )
         }
-        val nPrime = nPrimeI.toDouble()
+
+        val lhs = BigInteger.valueOf(8).multiply(lI).multiply(fI)   // 8 × L × F
+        val samples = mI.multiply(sI)                                // M × S
+        val rhs = samples.multiply(npI)                              // M × S × N'
+        if (lhs != rhs) {
+            val msgs = mutableListOf(
+                "8 × L × F = ${fmtInt(lhs)}, but M × S × N' = ${fmtInt(rhs)}.",
+                "A valid JESD204 configuration must satisfy 8 × L × F = M × S × N'.",
+            )
+            val qr = lhs.divideAndRemainder(samples)
+            if (qr[1].signum() == 0) {
+                msgs += "For these L, M, F, S values, N' must be ${fmtInt(qr[0])}."
+            } else {
+                msgs += "8 × L × F = ${fmtInt(lhs)} is not divisible by M × S = ${fmtInt(samples)}, " +
+                    "so no whole-number N' can satisfy it. Adjust L, M, F or S."
+            }
+            return JesdResult.Error(msgs, JesdErrorKind.FRAMING_MISMATCH,
+                "Invalid Configuration — Framing Mismatch")
+        }
+        val nPrime = npI.toDouble()
 
         val payload = (8.0 * f * fs) / (s * 1000.0)
         val lane = payload * mode.encodingFactor
         val aggregate = l * lane
 
-        // No non-fatal warnings are currently defined; N' not a multiple of 4 or N' > 32 are not flagged.
+        // No non-fatal warnings are currently defined.
         val warnings = emptyList<String>()
-        if (!lane.isFinite() || !aggregate.isFinite())
+        if (!payload.isFinite() || !lane.isFinite() || !aggregate.isFinite())
             return JesdResult.Error(listOf("Inputs are too large."), JesdErrorKind.TOO_LARGE, "Invalid Configuration")
 
         return JesdResult.Ok(mode, nPrime, payload, lane, aggregate, warnings)
@@ -162,5 +173,5 @@ fun hasPendingChanges(draft: JesdInputs, draftMode: JesdMode, applied: JesdInput
     fun n(s: String) = s.trim()
     return draftMode != appliedMode ||
         n(draft.l) != n(applied.l) || n(draft.m) != n(applied.m) || n(draft.f) != n(applied.f) ||
-        n(draft.s) != n(applied.s) || n(draft.n) != n(applied.n) || n(draft.fs) != n(applied.fs)
+        n(draft.s) != n(applied.s) || n(draft.nPrime) != n(applied.nPrime) || n(draft.fs) != n(applied.fs)
 }

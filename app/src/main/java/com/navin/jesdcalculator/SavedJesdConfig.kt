@@ -35,7 +35,7 @@ data class SavedJesdConfig(
                 savedAtEpochMs = now,
                 mode = mode,
                 inputs = JesdInputs(inputs.l.trim(), inputs.m.trim(), inputs.f.trim(),
-                    inputs.s.trim(), inputs.n.trim(), inputs.fs.trim()),
+                    inputs.s.trim(), inputs.nPrime.trim(), inputs.fs.trim()),
                 nPrime = r.nPrime,
                 payloadPerLaneGbps = r.payloadPerLane,
                 laneRateGbps = r.laneRate,
@@ -234,7 +234,7 @@ object SavedConfigJson {
                     "mode" to c.mode.name,
                     "inputs" to linkedMapOf<String, Any?>(
                         "l" to c.inputs.l, "m" to c.inputs.m, "f" to c.inputs.f,
-                        "s" to c.inputs.s, "n" to c.inputs.n, "fs" to c.inputs.fs,
+                        "s" to c.inputs.s, "nPrime" to c.inputs.nPrime, "fs" to c.inputs.fs,
                     ),
                     "results" to linkedMapOf<String, Any?>(
                         "nPrime" to c.nPrime,
@@ -295,20 +295,52 @@ object SavedConfigJson {
         val id = str(m["id"])?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val mode = (m["mode"] as? String)?.let { name -> JesdMode.entries.firstOrNull { it.name == name } } ?: return null
         val inp = m["inputs"] as? Map<*, *> ?: return null
+        val res = m["results"] as? Map<*, *>
+        val nPrimeIn = legacyNPrime(inp, res) ?: return null
         val inputs = JesdInputs(
             str(inp["l"]) ?: return null, str(inp["m"]) ?: return null, str(inp["f"]) ?: return null,
-            str(inp["s"]) ?: return null, str(inp["n"]) ?: return null, str(inp["fs"]) ?: return null,
+            str(inp["s"]) ?: return null, nPrimeIn, str(inp["fs"]) ?: return null,
         )
         val savedAt = dbl(m["savedAtEpochMs"])?.toLong() ?: 0L
         val name = (m["name"] as? String)?.takeIf { it.isNotBlank() } ?: SavedJesdConfig.suggestedName(mode, inputs)
-        val res = m["results"] as? Map<*, *>
-        // Recompute the snapshot if results are missing, so imported entries always show results.
+        // Always recompute through the current calculator, so stored results from older versions
+        // (e.g. configs that are invalid under the N' framing rule or F ≤ 256) are never trusted.
+        // Entries that are invalid now are still kept (so loading shows the red error card); their
+        // stored numbers are only kept as a fallback and are never displayed as valid results.
         val calc = JesdCalculator.calculate(inputs, mode) as? JesdResult.Ok
-        val nPrime = dbl(res?.get("nPrime")) ?: calc?.nPrime ?: return null
-        val payload = dbl(res?.get("payloadPerLaneGbps")) ?: calc?.payloadPerLane ?: return null
-        val lane = dbl(res?.get("laneRateGbps")) ?: calc?.laneRate ?: return null
-        val agg = dbl(res?.get("aggregateLaneRateGbps")) ?: calc?.aggregateLaneRate ?: return null
+        val nPrime = calc?.nPrime ?: dbl(res?.get("nPrime")) ?: 0.0
+        val payload = calc?.payloadPerLane ?: dbl(res?.get("payloadPerLaneGbps")) ?: 0.0
+        val lane = calc?.laneRate ?: dbl(res?.get("laneRateGbps")) ?: 0.0
+        val agg = calc?.aggregateLaneRate ?: dbl(res?.get("aggregateLaneRateGbps")) ?: 0.0
         return SavedJesdConfig(id, name, savedAt, mode, inputs, nPrime, payload, lane, agg)
+    }
+
+    /**
+     * N' input for an imported config.
+     * New (v1.0.2+) files store inputs.nPrime. Older v1.0.0 / v1.0.1 files only stored inputs.n
+     * (converter resolution) plus the computed results.nPrime:
+     *  - if the legacy config satisfied 8 × L × F = M × S × N with its stored N, keep that N as N';
+     *  - otherwise, if the stored computed N' is a whole number ≥ 1, use it (e.g. configs with tail bits,
+     *    where the old N' was larger than N) — it satisfies the framing identity by construction;
+     *  - otherwise fall back to the legacy N, and the calculator re-validates and reports the error.
+     */
+    private fun legacyNPrime(inp: Map<*, *>, res: Map<*, *>?): String? {
+        str(inp["nPrime"])?.let { return it }
+        val legacyN = str(inp["n"])
+        if (legacyN != null) {
+            val probe = JesdInputs(
+                str(inp["l"]) ?: "", str(inp["m"]) ?: "", str(inp["f"]) ?: "",
+                str(inp["s"]) ?: "", legacyN, str(inp["fs"]) ?: "",
+            )
+            val r = JesdCalculator.calculate(probe, JesdMode.JESD204C_64B66B)
+            // Only a framing mismatch means the legacy N differs from the transmitted N'.
+            if (r !is JesdResult.Error || r.kind != JesdErrorKind.FRAMING_MISMATCH) return legacyN
+        }
+        val stored = dbl(res?.get("nPrime"))
+        if (stored != null && stored >= 1.0 && stored == Math.floor(stored) && stored < 1e15) {
+            return stored.toLong().toString()
+        }
+        return legacyN
     }
 
     /** Simple pretty printer for compact JSON produced by MiniJson.write. */

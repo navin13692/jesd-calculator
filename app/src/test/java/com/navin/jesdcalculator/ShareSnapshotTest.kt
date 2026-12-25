@@ -38,9 +38,10 @@ class ShareSnapshotTest {
     }
 
     @Test fun currentSnapshot_invalidNPrime_isNull_andInputsAreTrimmed() {
-        // Non-integer N' and N' < N are hard errors, so nothing can be shared.
+        // Framing mismatches (8·L·F ≠ M·S·N') and F > 256 are hard errors, so nothing can be shared.
         assertNull(ShareSnapshot.fromCurrent(JesdInputs(" 2 ", "8", "5", "3", "3", "650"), JesdMode.JESD204C_8B10B))
         assertNull(ShareSnapshot.fromCurrent(JesdInputs("2", "8", "2", "1", "12", "650"), JesdMode.JESD204B_8B10B))
+        assertNull(ShareSnapshot.fromCurrent(JesdInputs("1", "1", "257", "1", "2056", "100"), JesdMode.JESD204B_8B10B))
         val s = ShareSnapshot.fromCurrent(JesdInputs(" 2 ", "8", "6", "1", "12", "650"), JesdMode.JESD204C_8B10B)!!
         assertEquals("2", s.inputs.l)
         assertTrue(s.warnings.isEmpty())
@@ -49,7 +50,7 @@ class ShareSnapshotTest {
     }
 
     @Test fun savedSnapshot_usesStoredNameAndResults() {
-        val inputs = JesdInputs("2", "8", "8", "1", "12", "650") // N' = 16, valid
+        val inputs = JesdInputs("2", "8", "8", "1", "16", "650") // N' = 16, valid
         val r = JesdCalculator.calculate(inputs, JesdMode.JESD204B_8B10B) as JesdResult.Ok
         val c = SavedJesdConfig.from(JesdMode.JESD204B_8B10B, inputs, r,
             name = "My \"quoted\" config", now = 1234L, id = "saved-1")
@@ -100,5 +101,31 @@ class ShareSnapshotTest {
         assertEquals("Lab setup · 8b/10b", loaded.name)
         assertEquals(c, loaded)
         assertNotNull(loaded)
+    }
+
+    @Test fun shareCard_parametersShowNPrime_andJsonCarriesNPrime() {
+        val s = ShareSnapshot.fromCurrent(JesdInputs("2", "8", "8", "1", "16", "650"), JesdMode.JESD204C_64B66B, fixedMs)!!
+        val fields = s.parameterFields()
+        assertEquals(listOf("L – Lanes", "M – Converters", "F – Octets/frame/lane", "S – Samples/frame",
+            "N' – Bits/sample", "Fs – Sampling (MSPS)"), fields.map { it.first })
+        assertEquals("16", fields.first { it.first == "N' – Bits/sample" }.second)
+        assertEquals("16", s.inputs.nPrime)
+        val json = ShareSnapshot.jsonPayload(s)
+        assertTrue(json, json.contains("\"nPrime\": \"16\""))
+        // Saved-config card uses the same parameter list.
+        val saved = ShareSnapshot.fromSaved(s.config, fixedMs)
+        assertEquals("16", saved.parameterFields().first { it.first == "N' – Bits/sample" }.second)
+        assertEquals("41.60000 Gbps", JesdCalculator.formatGbps(saved.payloadPerLaneGbps))
+    }
+
+    @Test fun shareCard_legacySavedConfig_showsMigratedNPrime() {
+        val json = """{"configs":[{"id":"lg","mode":"JESD204B_8B10B","savedAtEpochMs":5,
+             "inputs":{"l":"2","m":"8","f":"8","s":"1","n":"12","fs":"650"},
+             "results":{"nPrime":16.0,"payloadPerLaneGbps":41.6,"laneRateGbps":52.0,"aggregateLaneRateGbps":104.0}}]}"""
+        val st = JesdConfigStore(File(tmp.root, "legacy.json"))
+        st.importFromJson(json)
+        val snap = ShareSnapshot.fromSaved(st.loadAll().single(), fixedMs)
+        assertEquals("16", snap.parameterFields().first { it.first == "N' – Bits/sample" }.second)
+        assertEquals("52.00000 Gbps", JesdCalculator.formatGbps(snap.laneRateGbps))
     }
 }

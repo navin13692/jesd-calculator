@@ -40,7 +40,7 @@ data class MappingLane(val lane: Int, val octets: List<MappingOctet>)
 sealed class FrameMappingResult {
     data class InvalidMapping(val reason: String) : FrameMappingResult()
     data class ValidMapping(
-        val l: Int, val m: Int, val f: Int, val s: Int, val n: Int,
+        val l: Int, val m: Int, val f: Int, val s: Int, val nPrimeBits: Int,
         val nPrime: Int,
         val tailBits: Int,
         val hd: Int,
@@ -51,7 +51,7 @@ sealed class FrameMappingResult {
 /** JESD204 transport-layer frame mapping (MSB-first packing across L lanes x F octets). */
 object JesdFrameMapper {
     const val MAX_L = 64
-    const val MAX_F = 64
+    const val MAX_F = 256
     private const val MAX_SAMPLES = 4096
 
     private data class BitRef(val conv: Int, val sample: Int, val bit: Int, val tail: Boolean)
@@ -70,32 +70,37 @@ object JesdFrameMapper {
         val m = parseInt(inputs.m) ?: return FrameMappingResult.InvalidMapping("M must be a whole number.")
         val f = parseInt(inputs.f) ?: return FrameMappingResult.InvalidMapping("F must be a whole number.")
         val s = parseInt(inputs.s) ?: return FrameMappingResult.InvalidMapping("S must be a whole number.")
-        val n = parseInt(inputs.n) ?: return FrameMappingResult.InvalidMapping("N must be a whole number.")
-        return map(l, m, f, s, n)
+        val nPrime = parseInt(inputs.nPrime) ?: return FrameMappingResult.InvalidMapping("N' must be a whole number.")
+        return map(l, m, f, s, nPrime)
     }
 
-    fun map(l: Int, m: Int, f: Int, s: Int, n: Int): FrameMappingResult {
-        if (l < 1 || m < 1 || f < 1 || s < 1 || n < 1)
-            return FrameMappingResult.InvalidMapping("L, M, F, S and N must all be at least 1.")
+    /**
+     * Maps L lanes x F octets from L, M, F, S and N'. Every bit of the N'-bit sample word is a
+     * sample bit (N is no longer a separate input, so there are no tail bits).
+     */
+    fun map(l: Int, m: Int, f: Int, s: Int, nPrime: Int): FrameMappingResult {
+        if (l < 1 || m < 1 || f < 1 || s < 1 || nPrime < 1)
+            return FrameMappingResult.InvalidMapping("L, M, F, S and N' must all be at least 1.")
+        if (f > JesdCalculator.MAX_F)
+            return FrameMappingResult.InvalidMapping(
+                "F = $f exceeds 256. JESD204 limits F (octets per frame) to 1–256.")
         if (l > MAX_L || f > MAX_F)
             return FrameMappingResult.InvalidMapping(
                 "The mapping table is limited to L ≤ $MAX_L lanes and F ≤ $MAX_F octets per frame (got L=$l, F=$f).")
         val totalBits = 8L * l * f
         val samples = m.toLong() * s.toLong()
-        if (totalBits % samples != 0L) {
-            val np = totalBits.toDouble() / samples
-            return FrameMappingResult.InvalidMapping(
-                "N' = (8 × L × F) / (M × S) = " + JesdCalculator.formatNPrime(np) +
-                    " is not an integer, so samples cannot be packed into whole frames.")
+        // BigInteger so huge N' values cannot overflow the comparison.
+        val needed = java.math.BigInteger.valueOf(samples).multiply(java.math.BigInteger.valueOf(nPrime.toLong()))
+        if (!needed.equals(java.math.BigInteger.valueOf(totalBits))) {
+            var reason = "8 × L × F = $totalBits, but M × S × N' = $needed, so 8 × L × F ≠ M × S × N'."
+            reason += if (totalBits % samples == 0L) " For these L, M, F, S values, N' must be " + (totalBits / samples) + "."
+                else " 8 × L × F is not divisible by M × S = $samples, so no whole-number N' can satisfy it."
+            return FrameMappingResult.InvalidMapping(reason)
         }
-        val nPrimeL = totalBits / samples
-        if (nPrimeL < n)
-            return FrameMappingResult.InvalidMapping(
-                "N' = $nPrimeL is less than N = $n. Each sample needs at least N bits in the frame (increase F or L, or reduce M, S or N).")
         if (samples > MAX_SAMPLES)
             return FrameMappingResult.InvalidMapping("Too many samples per frame (M × S = $samples) to display.")
-        val nPrime = nPrimeL.toInt()
-        val tail = nPrime - n
+        val n = nPrime // every bit of the N'-bit word is a sample bit
+        val tail = 0
 
         // Ordered bit sequence: converters outer, samples inner, data bits MSB-first then tail bits MSB-first.
         val bits = ArrayList<BitRef>(totalBits.toInt())
@@ -139,6 +144,6 @@ object JesdFrameMapper {
             }
         }
 
-        return FrameMappingResult.ValidMapping(l, m, f, s, n, nPrime, tail, hd, lanes)
+        return FrameMappingResult.ValidMapping(l, m, f, s, nPrime, nPrime, tail, hd, lanes)
     }
 }

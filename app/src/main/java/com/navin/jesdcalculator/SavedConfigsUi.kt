@@ -67,7 +67,7 @@ fun SaveConfigDialog(
                     Text(mode.badge, color = SGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         "L=${inputs.l.trim()}, M=${inputs.m.trim()}, F=${inputs.f.trim()}, S=${inputs.s.trim()}, " +
-                            "N=${inputs.n.trim()}, Fs=${inputs.fs.trim()} MSPS",
+                            "N'=${inputs.nPrime.trim()}, Fs=${inputs.fs.trim()} MSPS",
                         color = STextMain, fontSize = 13.sp
                     )
                     Text("Lane rate: " + JesdCalculator.formatGbps(result.laneRate), color = STextMain,
@@ -182,7 +182,7 @@ private fun SavedConfigCard(
             Text(formatSavedAt(c.savedAtEpochMs), color = STextMuted, fontSize = 12.sp)
         }
         Text(
-            "L=${c.inputs.l}, M=${c.inputs.m}, F=${c.inputs.f}, S=${c.inputs.s}, N=${c.inputs.n}, Fs=${c.inputs.fs} MSPS",
+            "L=${c.inputs.l}, M=${c.inputs.m}, F=${c.inputs.f}, S=${c.inputs.s}, N'=${c.inputs.nPrime}, Fs=${c.inputs.fs} MSPS",
             color = STextMain, fontSize = 13.sp
         )
         // Configs saved/imported before invalid N' became a hard error may hold results that are no
@@ -191,7 +191,7 @@ private fun SavedConfigCard(
         if (invalid == null) {
             Text(
                 "Lane: " + JesdCalculator.formatGbps(c.laneRateGbps) + " · Agg: " +
-                    JesdCalculator.formatGbps(c.aggregateLaneRateGbps) + " · N': " + JesdCalculator.formatNPrime(c.nPrime),
+                    JesdCalculator.formatGbps(c.aggregateLaneRateGbps),
                 color = STextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium
             )
         } else {

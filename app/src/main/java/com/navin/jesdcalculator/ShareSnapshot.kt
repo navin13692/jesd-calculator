@@ -24,6 +24,13 @@ data class ShareSnapshot(
     /** The config serialized when sharing as JSON (same id/name as the saved entry, if any). */
     val config: SavedJesdConfig,
 ) {
+    /** Parameter label/value pairs drawn on the Share JPEG card, in display order. */
+    fun parameterFields(): List<Pair<String, String>> = listOf(
+        "L – Lanes" to inputs.l, "M – Converters" to inputs.m,
+        "F – Octets/frame/lane" to inputs.f, "S – Samples/frame" to inputs.s,
+        "N' – Bits/sample" to inputs.nPrime, "Fs – Sampling (MSPS)" to inputs.fs,
+    )
+
     val subject: String get() = if (isSavedConfig) title else config.name
 
     companion object {
@@ -31,7 +38,7 @@ data class ShareSnapshot(
         fun fromCurrent(inputs: JesdInputs, mode: JesdMode, now: Long = System.currentTimeMillis()): ShareSnapshot? {
             val r = JesdCalculator.calculate(inputs, mode) as? JesdResult.Ok ?: return null
             val clean = JesdInputs(inputs.l.trim(), inputs.m.trim(), inputs.f.trim(),
-                inputs.s.trim(), inputs.n.trim(), inputs.fs.trim())
+                inputs.s.trim(), inputs.nPrime.trim(), inputs.fs.trim())
             val cfg = SavedJesdConfig.from(mode, clean, r, now = now)
             return ShareSnapshot(
                 title = "JESD Calculator", isSavedConfig = false, mode = mode, inputs = clean,

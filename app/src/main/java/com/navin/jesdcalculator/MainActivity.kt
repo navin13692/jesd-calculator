@@ -99,7 +99,7 @@ fun JesdScreen(
     var dM by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.m) }
     var dF by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.f) }
     var dS by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.s) }
-    var dN by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.n) }
+    var dNp by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.nPrime) }
     var dFs by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.fs) }
     var dMode by rememberSaveable { mutableStateOf(JesdMode.JESD204C_64B66B.name) }
 
@@ -107,20 +107,20 @@ fun JesdScreen(
     var aM by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.m) }
     var aF by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.f) }
     var aS by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.s) }
-    var aN by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.n) }
+    var aNp by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.nPrime) }
     var aFs by rememberSaveable { mutableStateOf(JesdInputs.DEFAULT.fs) }
     var aMode by rememberSaveable { mutableStateOf(JesdMode.JESD204C_64B66B.name) }
 
     val draftMode = JesdMode.valueOf(dMode)
     val appliedMode = JesdMode.valueOf(aMode)
-    val stale = dL != aL || dM != aM || dF != aF || dS != aS || dN != aN || dFs != aFs || dMode != aMode
+    val stale = dL != aL || dM != aM || dF != aF || dS != aS || dNp != aNp || dFs != aFs || dMode != aMode
     // Trimmed comparison so editing a field and changing it back disables Recompute again.
     val hasPendingChanges = hasPendingChanges(
-        JesdInputs(dL, dM, dF, dS, dN, dFs), draftMode, JesdInputs(aL, aM, aF, aS, aN, aFs), appliedMode
+        JesdInputs(dL, dM, dF, dS, dNp, dFs), draftMode, JesdInputs(aL, aM, aF, aS, aNp, aFs), appliedMode
     )
-    val result = JesdCalculator.calculate(JesdInputs(aL, aM, aF, aS, aN, aFs), appliedMode)
+    val result = JesdCalculator.calculate(JesdInputs(aL, aM, aF, aS, aNp, aFs), appliedMode)
 
-    fun recompute() { aL = dL; aM = dM; aF = dF; aS = dS; aN = dN; aFs = dFs; aMode = dMode }
+    fun recompute() { aL = dL; aM = dM; aF = dF; aS = dS; aNp = dNp; aFs = dFs; aMode = dMode }
     var showMapping by rememberSaveable { mutableStateOf(false) }
     // ---- Saved configs ----
     val context = LocalContext.current
@@ -133,7 +133,7 @@ fun JesdScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val draftInputs = JesdInputs(dL, dM, dF, dS, dN, dFs)
+    val draftInputs = JesdInputs(dL, dM, dF, dS, dNp, dFs)
     val draftResult = JesdCalculator.calculate(draftInputs, draftMode)
     // Save is possible if the current inputs are valid, or (if untouched) the shown results are valid.
     val canSave = draftResult is JesdResult.Ok || (!stale && result is JesdResult.Ok)
@@ -157,7 +157,7 @@ fun JesdScreen(
             recompute() // shared inputs and results always match what is shown
             ShareSnapshot.fromCurrent(draftInputs, draftMode)
         } else if (!stale) {
-            ShareSnapshot.fromCurrent(JesdInputs(aL, aM, aF, aS, aN, aFs), appliedMode)
+            ShareSnapshot.fromCurrent(JesdInputs(aL, aM, aF, aS, aNp, aFs), appliedMode)
         } else null
         if (snap != null) shareTarget = snap
         else scope.launch { snackbarHostState.showSnackbar("Fix the inputs before sharing.") }
@@ -191,7 +191,7 @@ fun JesdScreen(
             is IncomingImportOutcome.Loaded -> {
                 val c = outcome.config
                 savedConfigs = outcome.allConfigs
-                dL = c.inputs.l; dM = c.inputs.m; dF = c.inputs.f; dS = c.inputs.s; dN = c.inputs.n; dFs = c.inputs.fs
+                dL = c.inputs.l; dM = c.inputs.m; dF = c.inputs.f; dS = c.inputs.s; dNp = c.inputs.nPrime; dFs = c.inputs.fs
                 dMode = c.mode.name
                 recompute()
                 showSaved = false
@@ -202,7 +202,7 @@ fun JesdScreen(
     }
 
     fun loadConfig(c: SavedJesdConfig) {
-        dL = c.inputs.l; dM = c.inputs.m; dF = c.inputs.f; dS = c.inputs.s; dN = c.inputs.n; dFs = c.inputs.fs
+        dL = c.inputs.l; dM = c.inputs.m; dF = c.inputs.f; dS = c.inputs.s; dNp = c.inputs.nPrime; dFs = c.inputs.fs
         dMode = c.mode.name
         recompute()
         showSaved = false
@@ -250,7 +250,7 @@ fun JesdScreen(
 
     fun reset() {
         val d = JesdInputs.DEFAULT
-        dL = d.l; dM = d.m; dF = d.f; dS = d.s; dN = d.n; dFs = d.fs
+        dL = d.l; dM = d.m; dF = d.f; dS = d.s; dNp = d.nPrime; dFs = d.fs
         dMode = JesdMode.JESD204C_64B66B.name
         recompute()
     }
@@ -265,7 +265,7 @@ fun JesdScreen(
         ) { pad ->
             Box(Modifier.fillMaxSize().padding(pad)) {
                 JesdMappingPage(
-                    inputs = JesdInputs(aL, aM, aF, aS, aN, aFs),
+                    inputs = JesdInputs(aL, aM, aF, aS, aNp, aFs),
                     mode = appliedMode,
                     calc = result,
                     stale = stale,
@@ -298,7 +298,7 @@ fun JesdScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                "JESD204 (204B / 204C) LMFSN lane-rate calculator. Results update when you press Recompute.",
+                "JESD204 (204B / 204C) LMFSN' lane-rate calculator. Results update when you press Recompute.",
                 color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp)
             )
             // Card 1 — LMFSN parameters
@@ -310,7 +310,7 @@ fun JesdScreen(
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("LMFSN parameters", fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+                        Text("LMFSN' parameters", fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
                             color = TextMain, modifier = Modifier.weight(1f))
                         Box(
                             Modifier.clip(RoundedCornerShape(50)).background(GreenSoft)
@@ -334,7 +334,7 @@ fun JesdScreen(
                         PillInput("S – Samples/frame", dS, { dS = it }, KeyboardType.Number, Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PillInput("N – Resolution (bits)", dN, { dN = it }, KeyboardType.Number, Modifier.weight(1f))
+                        NPrimeDropdown(dNp, { dNp = it }, Modifier.weight(1f))
                         PillInput("Fs – Sampling (MSPS)", dFs, { dFs = it }, KeyboardType.Decimal, Modifier.weight(1f))
                     }
 
@@ -387,8 +387,7 @@ fun JesdScreen(
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(appliedMode.badge, color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         val ok = result as JesdResult.Ok
-                        ResultRow("N' – Transmitted bits/sample", JesdCalculator.formatNPrime(ok.nPrime))
-                        HorizontalDivider(color = FieldBorder)
+                        ValidConfigBadge()
                         Column {
                             Text("LANE RATE", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                                 letterSpacing = 1.2.sp)
@@ -457,7 +456,8 @@ fun JesdScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Formula("N' = (8 × L × F) / (M × S)")
+                    Formula("Validation: 8 × L × F = M × S × N'")
+                    Formula("F (octets per frame): 1 ≤ F ≤ 256")
                     Formula("Payload per lane (Gbps) = (8 × F × Fs) / (S × 1000)")
                     Formula("Lane rate (Gbps, " + appliedMode.encodingName + ") = Payload per lane × (" + appliedMode.factorText + ")")
                     Formula("Aggregate lane rate (Gbps) = L × Lane rate")
@@ -473,7 +473,7 @@ fun JesdScreen(
 
     if (showSaveDialog) {
         val saveMode = JesdMode.valueOf(aMode)
-        val saveInputs = JesdInputs(aL, aM, aF, aS, aN, aFs)
+        val saveInputs = JesdInputs(aL, aM, aF, aS, aNp, aFs)
         val saveResult = JesdCalculator.calculate(saveInputs, saveMode)
         if (saveResult is JesdResult.Ok) {
             SaveConfigDialog(
@@ -586,6 +586,64 @@ private fun PillInput(
     }
 }
 
+/** Read-only N' selector: the user picks one of 8, 12, 16, 24, 32. Styled like the pill inputs. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NPrimeDropdown(value: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+    var expanded by remember { mutableStateOf(false) }
+    val options = JesdCalculator.N_PRIME_OPTIONS
+    // A loaded/imported config may hold an N' outside the list; show it as-is (marked) instead of hiding it.
+    val current = value.trim()
+    val shown = current.ifEmpty { "Select" }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("N' – Bits/sample", color = TextMuted, fontSize = 12.sp, maxLines = 1)
+        ExposedDropdownMenuBox(
+            expanded = expanded,
+            onExpandedChange = { expanded = it },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().height(50.dp)
+                    .clip(RoundedCornerShape(50)).background(FieldBg)
+                    .border(1.dp, if (expanded) Green else FieldBorder, RoundedCornerShape(50))
+                    .padding(start = 18.dp, end = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(shown, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, modifier = Modifier.weight(1f))
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            }
+            ExposedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                shape = RoundedCornerShape(18.dp),
+                containerColor = CardWhite,
+            ) {
+                if (current.isNotEmpty() && current !in options) {
+                    DropdownMenuItem(
+                        text = { Text("$current (loaded)", color = TextMuted, fontSize = 15.sp) },
+                        onClick = { expanded = false },
+                    )
+                }
+                options.forEach { opt ->
+                    val selected = opt == current
+                    DropdownMenuItem(
+                        text = {
+                            Text(opt, color = if (selected) Green else TextMain, fontSize = 16.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                        },
+                        trailingIcon = if (selected) ({ Text("✓", color = Green, fontWeight = FontWeight.Bold) }) else null,
+                        onClick = {
+                            expanded = false
+                            if (opt != current) onSelect(opt)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun InvalidConfigCard(error: JesdResult.Error) {
     Card(
@@ -622,6 +680,18 @@ private fun InvalidConfigCard(error: JesdResult.Error) {
             Text("Change the parameters above and press Recompute.", color = ErrorBody, fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold)
         }
+    }
+}
+
+@Composable
+private fun ValidConfigBadge() {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(GreenSoft).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("✓", color = Green, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(6.dp))
+        Text("Config valid · 8·L·F = M·S·N'", color = Green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

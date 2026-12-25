@@ -149,8 +149,7 @@ private fun SummaryStrip(inputs: JesdInputs, mode: JesdMode, calc: JesdResult.Ok
                 ParamChip("M", inputs.m.trim())
                 ParamChip("F", inputs.f.trim())
                 ParamChip("S", inputs.s.trim())
-                ParamChip("N", inputs.n.trim())
-                ParamChip("N'", JesdCalculator.formatNPrime(calc.nPrime))
+                ParamChip("N'", inputs.nPrime.trim())
                 if (mapping != null) {
                     Pill("HD = " + mapping.hd, if (mapping.hd == 1) MAmberBg else MGreenSoft,
                         if (mapping.hd == 1) MAmberText else MGreen)

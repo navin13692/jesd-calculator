@@ -77,7 +77,7 @@ class JesdConfigStoreTest {
     @Test fun exportImport_roundTrip_withSpecialCharactersInNames() {
         val weird = "Quote \" backslash \\ newline \n tab \t · 66/64 日本語 😀 {[]}:, "
         val a = entry(defaults, name = weird, at = 10, id = "x1")
-        val b = entry(JesdInputs("2", "8", "6", "3", "3", "650.5"), JesdMode.JESD204C_8B10B, name = "B", at = 20, id = "x2")
+        val b = entry(JesdInputs("2", "8", "6", "3", "4", "650.5"), JesdMode.JESD204C_8B10B, name = "B", at = 20, id = "x2")
         val json = store().exportToJson(listOf(a, b))
 
         val target = JesdConfigStore(File(tmp.newFolder(), "other.json"))
@@ -161,26 +161,100 @@ class JesdConfigStoreTest {
     }
 
     @Test fun importedLegacyConfig_withInvalidNPrime_loadsButCalculatesAsHardError() {
-        // A config exported by v1.0.0, when non-integer N' / N' < N were only warnings and results were stored.
+        // A config exported by v1.0.0, when non-integer N' was only a warning and results were stored.
+        // 8*2*5 = 80 is not divisible by M*S = 24, so no N' can make it valid.
         val json = """
             {"format":"jesd-calculator-configs","version":1,"configs":[
               {"id":"legacy-1","name":"Old non-integer","savedAtEpochMs":5,"mode":"JESD204C_64B66B",
                "inputs":{"l":"2","m":"8","f":"5","s":"3","n":"3","fs":"650"},
-               "results":{"nPrime":3.3333,"payloadPerLaneGbps":8.6667,"laneRateGbps":8.9375,"aggregateLaneRateGbps":17.875}},
-              {"id":"legacy-2","name":"Old N' < N","savedAtEpochMs":6,"mode":"JESD204B_8B10B",
-               "inputs":{"l":"2","m":"8","f":"2","s":"1","n":"12","fs":"650"},
-               "results":{"nPrime":4.0,"payloadPerLaneGbps":10.4,"laneRateGbps":13.0,"aggregateLaneRateGbps":26.0}}
+               "results":{"nPrime":3.3333,"payloadPerLaneGbps":8.6667,"laneRateGbps":8.9375,"aggregateLaneRateGbps":17.875}}
             ]}
         """.trimIndent()
         val st = store()
         val r = st.importFromJson(json) as JesdConfigStore.ImportResult.Ok
-        assertEquals(2, r.imported)
-        for (c in st.loadAll()) {
-            // Loading recomputes from the inputs, which now yields a hard error (no results).
-            val calc = JesdCalculator.calculate(c.inputs, c.mode)
-            assertTrue("expected Error for " + c.name + " but was " + calc, calc is JesdResult.Error)
-        }
-        assertEquals(JesdErrorKind.N_PRIME_NOT_INTEGER,
-            (JesdCalculator.calculate(JesdInputs("2", "8", "5", "3", "3", "650"), JesdMode.JESD204C_64B66B) as JesdResult.Error).kind)
+        assertEquals(1, r.imported)
+        val c = st.loadAll().single()
+        assertEquals("3", c.inputs.nPrime)
+        val calc = JesdCalculator.calculate(c.inputs, c.mode)
+        assertTrue("expected Error but was $calc", calc is JesdResult.Error)
+        assertEquals(JesdErrorKind.FRAMING_MISMATCH, (calc as JesdResult.Error).kind)
+    }
+
+    @Test fun legacyJson_withN_equalToNPrime_importsAsNPrime() {
+        val json = """{"format":"jesd-calculator-configs","version":1,"configs":[
+            {"id":"l1","mode":"JESD204C_64B66B","savedAtEpochMs":5,
+             "inputs":{"l":"2","m":"8","f":"6","s":"1","n":"12","fs":"650"},
+             "results":{"nPrime":12.0,"payloadPerLaneGbps":31.2,"laneRateGbps":32.175,"aggregateLaneRateGbps":64.35}}]}"""
+        val st = store()
+        assertEquals(1, (st.importFromJson(json) as JesdConfigStore.ImportResult.Ok).imported)
+        val c = st.loadAll().single()
+        assertEquals("12", c.inputs.nPrime)
+        assertEquals("32.17500 Gbps", JesdCalculator.formatGbps(c.laneRateGbps))
+        assertTrue(JesdCalculator.calculate(c.inputs, c.mode) is JesdResult.Ok)
+    }
+
+    @Test fun legacyJson_withTailBits_usesStoredComputedNPrime() {
+        // v1.0.1: N = 12, but N' = 16 (4 tail bits). 8*2*8 = 128 = 8*1*16, so N' = 16 keeps it valid.
+        val json = """{"format":"jesd-calculator-configs","version":1,"configs":[
+            {"id":"l2","mode":"JESD204B_8B10B","savedAtEpochMs":5,
+             "inputs":{"l":"2","m":"8","f":"8","s":"1","n":"12","fs":"650"},
+             "results":{"nPrime":16.0,"payloadPerLaneGbps":41.6,"laneRateGbps":52.0,"aggregateLaneRateGbps":104.0}}]}"""
+        val st = store()
+        st.importFromJson(json)
+        val c = st.loadAll().single()
+        assertEquals("16", c.inputs.nPrime)
+        assertEquals(16.0, c.nPrime, 0.0)
+        assertEquals("52.00000 Gbps", JesdCalculator.formatGbps(c.laneRateGbps))
+    }
+
+    @Test fun legacyJson_withTailBits_withoutResults_fallsBackToN_andIsRevalidated() {
+        val json = """[{"id":"l3","mode":"JESD204B_8B10B","savedAtEpochMs":5,
+             "inputs":{"l":"2","m":"8","f":"8","s":"1","n":"12","fs":"650"}}]"""
+        val st = store()
+        st.importFromJson(json)
+        val c = st.loadAll().single()
+        assertEquals("12", c.inputs.nPrime)
+        assertTrue(JesdCalculator.calculate(c.inputs, c.mode) is JesdResult.Error)
+    }
+
+    @Test fun newJson_withNPrime_roundTrips_andExportWritesNPrime() {
+        val a = entry(JesdInputs("2", "8", "8", "1", "16", "650"), name = "NP", id = "np")
+        val json = store().exportToJson(listOf(a))
+        assertTrue(json, json.contains("\"nPrime\": \"16\""))
+        assertFalse(json, json.contains("\"n\":"))
+        val target = JesdConfigStore(File(tmp.newFolder(), "np.json"))
+        target.importFromJson(json)
+        val c = target.loadAll().single()
+        assertEquals(a, c)
+        assertEquals("16", c.inputs.nPrime)
+    }
+
+    @Test fun newJson_nPrimeTakesPrecedenceOverLegacyN() {
+        val json = """{"configs":[{"id":"p","mode":"JESD204C_64B66B","savedAtEpochMs":5,
+             "inputs":{"l":"2","m":"8","f":"8","s":"1","nPrime":"16","n":"12","fs":"650"}}]}"""
+        val st = store()
+        st.importFromJson(json)
+        assertEquals("16", st.loadAll().single().inputs.nPrime)
+    }
+
+    @Test fun importedConfig_withFAbove256_isRevalidatedAsHardError() {
+        val json = """{"configs":[{"id":"f","mode":"JESD204C_64B66B","savedAtEpochMs":5,
+             "inputs":{"l":"1","m":"1","f":"257","s":"1","nPrime":"2056","fs":"100"},
+             "results":{"nPrime":2056,"payloadPerLaneGbps":1,"laneRateGbps":1,"aggregateLaneRateGbps":1}}]}"""
+        val st = store()
+        st.importFromJson(json)
+        val c = st.loadAll().single()
+        val calc = JesdCalculator.calculate(c.inputs, c.mode) as JesdResult.Error
+        assertEquals(JesdErrorKind.F_EXCEEDS_LIMIT, calc.kind)
+    }
+
+    @Test fun storedResults_areRecomputedOnLoad_notTrusted() {
+        // Stored lane rate is wrong; loading recomputes it from the inputs.
+        val json = """{"configs":[{"id":"w","mode":"JESD204C_64B66B","savedAtEpochMs":5,
+             "inputs":{"l":"2","m":"8","f":"6","s":"1","nPrime":"12","fs":"650"},
+             "results":{"nPrime":12,"payloadPerLaneGbps":1,"laneRateGbps":999,"aggregateLaneRateGbps":1}}]}"""
+        val st = store()
+        st.importFromJson(json)
+        assertEquals("32.17500 Gbps", JesdCalculator.formatGbps(st.loadAll().single().laneRateGbps))
     }
 }

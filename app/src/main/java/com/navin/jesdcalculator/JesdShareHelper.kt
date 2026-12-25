@@ -108,15 +108,11 @@ object JesdShareHelper {
         val paramsRect = RectF(PAD, y, WIDTH - PAD, y + paramsH)
         card(c, paramsRect)
         var cy = y + CARD_PAD
-        c.drawText("LMFSN parameters", PAD + CARD_PAD, cy - titleP.ascent() - 8f, paint(textMain, 52f, bold = true))
+        c.drawText("LMFSN' parameters", PAD + CARD_PAD, cy - titleP.ascent() - 8f, paint(textMain, 52f, bold = true))
         cy += paramsTitleH
         val colGap = 32f
         val colW = (innerW - colGap) / 2f
-        val fields = listOf(
-            "L – Lanes" to s.inputs.l, "M – Converters" to s.inputs.m,
-            "F – Octets/frame/lane" to s.inputs.f, "S – Samples/frame" to s.inputs.s,
-            "N – Resolution (bits)" to s.inputs.n, "Fs – Sampling (MSPS)" to s.inputs.fs,
-        )
+        val fields = s.parameterFields()
         val labelP = paint(textMuted, 32f)
         val valueP = paint(textMain, 46f, bold = true)
         for (row in 0 until 3) {
@@ -146,8 +142,11 @@ object JesdShareHelper {
         cy += 56f
         val rowLabelP = paint(textMain, 42f)
         val rowValueP = paint(textMain, 46f, bold = true, align = Paint.Align.RIGHT)
-        c.drawText("N' – Transmitted bits/sample", left, baseline(cy + 35f, rowLabelP), rowLabelP)
-        c.drawText(JesdCalculator.formatNPrime(s.nPrime), right, baseline(cy + 35f, rowValueP), rowValueP)
+        val okText = "✓  Config valid · 8·L·F = M·S·N'"
+        val okP = paint(green, 34f, bold = true)
+        val okRect = RectF(left, cy + 4f, left + okP.measureText(okText) + 56f, cy + 66f)
+        c.drawRoundRect(okRect, 31f, 31f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = greenSoft })
+        c.drawText(okText, left + 28f, baseline(okRect.centerY(), okP), okP)
         cy += 70f + 6f
         c.drawRect(left, cy, right, cy + 2f, Paint().apply { color = divider })
         cy += 24f
