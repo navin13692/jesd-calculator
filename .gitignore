@@ -1,0 +1,33 @@
+# Gradle
+.gradle/
+build/
+app/build/
+**/build/
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local SDK config
+local.properties
+
+# Release signing secrets - NEVER commit
+keystore/
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.pem
+
+# Build artifacts / binaries
+apk/
+*.apk
+*.aab
+*.ap_
+*.dex
+play-store/*.aab
